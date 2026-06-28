@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>智能题库答题</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="topbar">
+        <div>
+          <h1>智能题库答题</h1>
+          <p>上传 Word、PDF 或文本文件，自动整理为选择题和填空题。</p>
+        </div>
+        <form id="uploadForm" class="upload-panel">
+          <label class="file-picker">
+            <input id="fileInput" name="file" type="file" accept=".pdf,.doc,.docx,.txt,.md" />
+            <span id="fileName">选择文件</span>
+          </label>
+          <button id="parseButton" type="submit">生成题目</button>
+        </form>
+      </section>
+
+      <section id="status" class="status" hidden></section>
+
+      <section id="summary" class="summary" hidden>
+        <div>
+          <strong id="totalCount">0</strong>
+          <span>全部题目</span>
+        </div>
+        <div>
+          <strong id="choiceCount">0</strong>
+          <span>选择题</span>
+        </div>
+        <div>
+          <strong id="blankCount">0</strong>
+          <span>填空题</span>
+        </div>
+        <div>
+          <strong id="submittedCount">0</strong>
+          <span>已提交</span>
+        </div>
+      </section>
+
+      <nav id="tabs" class="tabs" hidden>
+        <button class="tab active" data-filter="all" type="button">全部</button>
+        <button class="tab" data-filter="choice" type="button">选择题</button>
+        <button class="tab" data-filter="blank" type="button">填空题</button>
+      </nav>
+
+      <section id="questionList" class="question-list"></section>
+    </main>
+
+    <template id="questionTemplate">
+      <article class="question-card">
+        <header class="question-header">
+          <span class="question-index"></span>
+          <span class="question-type"></span>
+          <span class="submitted-badge" hidden>已提交</span>
+        </header>
+        <div class="stem latex-content"></div>
+        <div class="options"></div>
+        <textarea class="blank-input" rows="4" placeholder="在这里填写你的答案"></textarea>
+        <button class="submit-answer" type="button">提交</button>
+        <section class="answer-panel" hidden>
+          <div><strong>答案：</strong><span class="answer latex-content"></span></div>
+          <div><strong>解析：</strong><span class="explanation latex-content"></span></div>
+        </section>
+      </article>
+    </template>
+
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <script defer src="./app.js"></script>
+  </body>
+</html>

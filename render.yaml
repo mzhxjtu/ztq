@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: ai-question-practice
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: OPENAI_BASE_URL
+        value: https://api.deepseek.com
+      - key: OPENAI_MODEL
+        value: deepseek-chat
+      - key: OPENAI_API_KEY
+        sync: false
