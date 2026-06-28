@@ -2,6 +2,7 @@ const uploadForm = document.querySelector('#uploadForm');
 const fileInput = document.querySelector('#fileInput');
 const fileName = document.querySelector('#fileName');
 const parseButton = document.querySelector('#parseButton');
+const resetButton = document.querySelector('#resetButton');
 const statusBox = document.querySelector('#status');
 const summary = document.querySelector('#summary');
 const tabs = document.querySelector('#tabs');
@@ -12,7 +13,8 @@ let questions = [];
 let activeFilter = 'all';
 
 fileInput.addEventListener('change', () => {
-  fileName.textContent = fileInput.files[0]?.name || '选择文件';
+  const file = fileInput.files[0];
+  fileName.textContent = file ? `${file.name} (${formatSize(file.size)})` : '选择文件';
 });
 
 uploadForm.addEventListener('submit', async event => {
@@ -26,43 +28,56 @@ uploadForm.addEventListener('submit', async event => {
   const formData = new FormData();
   formData.append('file', file);
   parseButton.disabled = true;
-  setStatus('正在上传并调用大模型识别题目、答案和解析...');
+  parseButton.textContent = '识别中...';
+  setStatus('正在上传文件，并调用大模型识别题目、答案和解析。');
 
   try {
     const response = await fetch('/api/parse', {
       method: 'POST',
       body: formData
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || '解析失败');
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || '解析失败。');
 
     questions = data.questions.map((question, index) => ({
       ...question,
       localIndex: index + 1,
-      selected: '',
+      selected: [],
+      blankText: '',
       submitted: false
     }));
 
     activeFilter = 'all';
-    document.querySelectorAll('.tab').forEach(tab => {
-      tab.classList.toggle('active', tab.dataset.filter === activeFilter);
-    });
+    setActiveTab();
     render();
-    setStatus(`已生成 ${questions.length} 道题。`);
+    resetButton.hidden = false;
+    setStatus(`已生成 ${questions.length} 道题，可以开始答题。`);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
     parseButton.disabled = false;
+    parseButton.textContent = '生成题目';
   }
+});
+
+resetButton.addEventListener('click', () => {
+  questions = questions.map(question => ({
+    ...question,
+    selected: [],
+    blankText: '',
+    submitted: false
+  }));
+  activeFilter = 'all';
+  setActiveTab();
+  render();
+  setStatus('已重置答题状态。');
 });
 
 tabs.addEventListener('click', event => {
   const button = event.target.closest('.tab');
   if (!button) return;
   activeFilter = button.dataset.filter;
-  document.querySelectorAll('.tab').forEach(tab => {
-    tab.classList.toggle('active', tab === button);
-  });
+  setActiveTab();
   renderQuestions();
 });
 
@@ -86,11 +101,21 @@ function renderQuestions() {
     ? questions
     : questions.filter(question => question.type === activeFilter);
 
+  if (!visible.length && questions.length) {
+    questionList.innerHTML = '<section class="empty-state">当前分类下没有题目。</section>';
+    return;
+  }
+
   visible.forEach(question => {
     const node = template.content.firstElementChild.cloneNode(true);
+    const answerKeys = parseAnswerKeys(question.answer);
+    const isMultiple = answerKeys.length > 1;
+
     node.dataset.id = question.id;
     node.querySelector('.question-index').textContent = `第 ${question.localIndex} 题`;
-    node.querySelector('.question-type').textContent = question.type === 'choice' ? '选择题' : '填空题';
+    node.querySelector('.question-type').textContent = question.type === 'choice'
+      ? (isMultiple ? '多选题' : '选择题')
+      : '填空题';
     node.querySelector('.submitted-badge').hidden = !question.submitted;
     node.querySelector('.stem').textContent = question.stem;
 
@@ -103,19 +128,18 @@ function renderQuestions() {
         optionButton.type = 'button';
         optionButton.className = 'option';
         optionButton.dataset.key = option.key;
-        optionButton.innerHTML = `<span class="option-key"></span><span class="option-text latex-content"></span>`;
+        optionButton.innerHTML = '<span class="option-key"></span><span class="option-text latex-content"></span>';
         optionButton.querySelector('.option-key').textContent = option.key;
         optionButton.querySelector('.option-text').textContent = option.text;
-        optionButton.classList.toggle('selected', question.selected === option.key && !question.submitted);
+        optionButton.classList.toggle('selected', question.selected.includes(option.key) && !question.submitted);
 
         if (question.submitted) {
-          const correctKeys = parseAnswerKeys(question.answer);
-          if (correctKeys.includes(option.key)) optionButton.classList.add('correct');
-          if (question.selected === option.key && !correctKeys.includes(option.key)) optionButton.classList.add('wrong');
+          if (answerKeys.includes(option.key)) optionButton.classList.add('correct');
+          if (question.selected.includes(option.key) && !answerKeys.includes(option.key)) optionButton.classList.add('wrong');
           optionButton.disabled = true;
         } else {
           optionButton.addEventListener('click', () => {
-            question.selected = option.key;
+            question.selected = toggleSelection(question.selected, option.key, isMultiple);
             renderQuestions();
           });
         }
@@ -123,17 +147,22 @@ function renderQuestions() {
       });
     } else {
       optionsBox.remove();
-      blankInput.value = question.selected;
+      blankInput.value = question.blankText;
       blankInput.disabled = question.submitted;
       blankInput.addEventListener('input', event => {
-        question.selected = event.target.value;
+        question.blankText = event.target.value;
       });
     }
 
     const submitButton = node.querySelector('.submit-answer');
     submitButton.disabled = question.submitted;
     submitButton.addEventListener('click', () => {
+      if (question.type === 'choice' && !question.selected.length) {
+        setStatus('请先选择一个选项，再提交选择题。', true);
+        return;
+      }
       question.submitted = true;
+      setStatus('');
       updateSummary();
       renderQuestions();
     });
@@ -149,12 +178,25 @@ function renderQuestions() {
   renderLatex(questionList);
 }
 
+function toggleSelection(selected, key, isMultiple) {
+  if (!isMultiple) return [key];
+  return selected.includes(key)
+    ? selected.filter(item => item !== key)
+    : [...selected, key];
+}
+
 function parseAnswerKeys(answer) {
   return String(answer || '')
     .toUpperCase()
-    .split(/[,，、\s]+/)
+    .split(/[,，、;\s]+/)
     .map(item => item.trim())
     .filter(Boolean);
+}
+
+function setActiveTab() {
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.classList.toggle('active', tab.dataset.filter === activeFilter);
+  });
 }
 
 function renderLatex(root) {
@@ -174,4 +216,9 @@ function setStatus(message, isError = false) {
   statusBox.hidden = !message;
   statusBox.textContent = message;
   statusBox.classList.toggle('error', isError);
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))}KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 }

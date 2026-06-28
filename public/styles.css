@@ -95,6 +95,16 @@ button:hover {
   background: #0b5f59;
 }
 
+.secondary-button {
+  border: 1px solid #b9c8cb;
+  background: #ffffff;
+  color: #304146;
+}
+
+.secondary-button:hover {
+  background: #edf5f5;
+}
+
 button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
@@ -163,6 +173,15 @@ button:disabled {
   display: grid;
   gap: 16px;
   margin-top: 20px;
+}
+
+.empty-state {
+  padding: 22px;
+  border: 1px dashed #b9c8cb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #607174;
+  text-align: center;
 }
 
 .question-card {

@@ -9,11 +9,12 @@ import pdfParse from 'pdf-parse';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const maxUploadSizeMb = 25;
 
 const app = express();
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024 }
+  limits: { fileSize: maxUploadSizeMb * 1024 * 1024 }
 });
 
 const openai = new OpenAI({
@@ -24,26 +25,47 @@ const openai = new OpenAI({
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json({ limit: '2mb' }));
 
-app.post('/api/parse', upload.single('file'), async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({ error: '请先上传文件。' });
-    }
-    if (!process.env.OPENAI_API_KEY) {
-      return res.status(500).json({ error: '服务端缺少 OPENAI_API_KEY。请复制 .env.example 为 .env 后填写 API Key。' });
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    model: process.env.OPENAI_MODEL || 'deepseek-chat',
+    provider: process.env.OPENAI_BASE_URL || 'OpenAI default'
+  });
+});
+
+app.post('/api/parse', (req, res) => {
+  upload.single('file')(req, res, async error => {
+    if (error) {
+      const message = error.code === 'LIMIT_FILE_SIZE'
+        ? `文件太大，请上传 ${maxUploadSizeMb}MB 以内的文件。`
+        : '文件上传失败，请重新选择文件。';
+      return res.status(400).json({ error: message });
     }
 
-    const sourceText = await extractText(req.file);
-    if (!sourceText.trim()) {
-      return res.status(422).json({ error: '没有从文件中提取到文字。请确认文件不是纯扫描图片。' });
-    }
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: '请先上传文件。' });
+      }
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(500).json({ error: '服务端缺少 OPENAI_API_KEY。请在部署平台环境变量或本地 .env 中填写 DeepSeek API Key。' });
+      }
 
-    const questions = await extractQuestionsWithModel(sourceText, req.file.originalname);
-    res.json({ questions });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: error.message || '解析失败，请稍后再试。' });
-  }
+      const sourceText = await extractText(req.file);
+      if (!sourceText.trim()) {
+        return res.status(422).json({ error: '没有从文件中提取到文字。若文件是扫描图片 PDF，需要先做 OCR。' });
+      }
+
+      const questions = await extractQuestionsWithModel(sourceText, req.file.originalname);
+      if (!questions.length) {
+        return res.status(422).json({ error: '没有识别到题目。请确认文件中包含题干、答案或解析。' });
+      }
+
+      res.json({ questions });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: toUserMessage(error) });
+    }
+  });
 });
 
 async function extractText(file) {
@@ -70,7 +92,7 @@ async function extractText(file) {
 }
 
 async function extractQuestionsWithModel(sourceText, filename) {
-  const trimmed = sourceText.replace(/\s+\n/g, '\n').slice(0, 90000);
+  const trimmed = cleanSourceText(sourceText).slice(0, 90000);
   const completion = await openai.chat.completions.create({
     model: process.env.OPENAI_MODEL || 'deepseek-chat',
     temperature: 0.1,
@@ -93,7 +115,7 @@ async function extractQuestionsWithModel(sourceText, filename) {
   });
 
   const content = completion.choices?.[0]?.message?.content || '{}';
-  const parsed = JSON.parse(content);
+  const parsed = parseModelJson(content);
   if (!Array.isArray(parsed.questions)) {
     throw new Error('大模型没有返回有效的 questions 数组。');
   }
@@ -101,6 +123,25 @@ async function extractQuestionsWithModel(sourceText, filename) {
   return parsed.questions
     .map(normalizeQuestion)
     .filter(Boolean);
+}
+
+function cleanSourceText(text) {
+  return String(text || '')
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim();
+}
+
+function parseModelJson(content) {
+  const raw = String(content || '').trim();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const match = raw.match(/```(?:json)?\s*([\s\S]*?)```/i) || raw.match(/(\{[\s\S]*\})/);
+    if (!match) throw new Error('大模型返回的内容不是有效 JSON。');
+    return JSON.parse(match[1]);
+  }
 }
 
 function buildPrompt(text, filename) {
@@ -168,9 +209,30 @@ function normalizeQuestion(question, index) {
     type: type === 'choice' && options.length ? 'choice' : 'blank',
     stem: String(question.stem || '').trim(),
     options,
-    answer: String(question.answer || '').trim(),
+    answer: normalizeAnswer(question.answer),
     explanation: String(question.explanation || '').trim()
   };
+}
+
+function normalizeAnswer(answer) {
+  return String(answer || '')
+    .replace(/[，、；;]/g, ',')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function toUserMessage(error) {
+  const message = String(error?.message || '');
+  if (message.includes('401') || message.includes('Unauthorized')) {
+    return 'DeepSeek API Key 无效或没有权限，请检查 OPENAI_API_KEY。';
+  }
+  if (message.includes('429')) {
+    return 'DeepSeek 请求过于频繁或额度不足，请稍后再试。';
+  }
+  if (message.includes('timeout') || message.includes('ETIMEDOUT')) {
+    return '调用 DeepSeek 超时，请稍后重试。';
+  }
+  return message || '解析失败，请稍后再试。';
 }
 
 const port = Number(process.env.PORT || 3000);
